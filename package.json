@@ -8,16 +8,20 @@
     "build": "next build",
     "start": "next start",
     "db:setup": "node db/setup.mjs",
+    "backup": "node scripts/backup.mjs",
+    "restore": "node scripts/restore.mjs",
     "test": "node --test --test-concurrency=1 tests/*.test.mjs",
     "postinstall": "node scripts/vendor.mjs"
   },
   "dependencies": {
     "@fontsource/cairo": "^5.3.1",
     "bootstrap": "^5.3.9",
+    "fflate": "^0.8.4",
     "next": "^16.5.1",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "read-excel-file": "^9.3.26",
     "server-only": "^0.0.1"
   },
   "devDependencies": {

@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { moveWorker } from '../../lib/actions';
 import { requireUser, today } from '../../lib/app';
 import Shell from '../shell';
@@ -20,11 +21,12 @@ export default async function Employees({ searchParams }) {
       <form className="d-flex gap-2 mb-3" method="get">
         <input className="form-control" style={{ maxWidth: 320 }} name="find" defaultValue={find} placeholder={t('دوّر بالاسم أو الكود', 'Search name or code')} />
         <button className="btn btn-outline-secondary">{t('بحث', 'Search')}</button>
+        {u.can('import_stage') && <Link className="btn btn-primary ms-auto" href="/employees/import">{t('استيراد من إكسل', 'Import from Excel')}</Link>}
       </form>
       <section className="panel">
         <header><h2>{t(`معروض ${rows.length} من ${rows[0]?.total ?? 0}`, `Showing ${rows.length} of ${rows[0]?.total ?? 0}`)}</h2></header>
         <table className="table"><thead><tr><th>{t('العامل', 'Worker')}</th><th>{t('المهنة', 'Trade')}</th><th>{t('الموقع الحالي', 'Current site')}</th><th>{t('انقله من تاريخ', 'Move from date')}</th></tr></thead><tbody>
-          {rows.map((r) => <tr key={r.id}><td>{name(r)} <span className="text-secondary small" dir="ltr">{r.code}</span></td><td>{name(r, 'job')}</td>
+          {rows.map((r) => <tr key={r.id}><td>{name(r)} <span className="text-secondary small ltr">{r.code}</span></td><td>{name(r, 'job')}</td>
             <td>{r.site ? name(r, 'site') : <span className="badge text-bg-warning">{t('من غير موقع', 'No site')}</span>}</td>
             <td><form action={moveWorker} className="d-flex gap-1"><input type="hidden" name="employee" value={r.id} />
               <select className="form-select form-select-sm w-auto" name="site" defaultValue={r.site ?? sites[0]?.id}>{sites.map((s) => <option key={s.id} value={s.id}>{name(s)}</option>)}</select>

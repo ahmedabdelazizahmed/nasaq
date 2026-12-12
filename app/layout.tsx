@@ -4,7 +4,7 @@ import '@fontsource/cairo/700.css';
 import './globals.css';
 import { getLang } from '../lib/app';
 
-export const metadata = { title: 'نَسَق — Nasaq' };
+export const metadata = { title: 'نظام إدارة العمالة وتقفيل الشهر — Workforce & Month-Close' };
 export default async function Root({ children }) {
   const lang = await getLang();
   return (
