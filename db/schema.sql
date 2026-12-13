@@ -216,7 +216,12 @@ do $$ declare t text; begin
 end $$;
 
 create policy p_company on companies for select using (id = app_cid() and app_role() is not null);
-create policy p_users on users for select using (exists (select 1 from memberships m where m.user_id = users.id and m.company_id = app_cid()) and app_role() is not null);
+-- memberships can only be read by their own user, so the check must run with the function owner's rights;
+-- otherwise HR could never see the name of the supervisor who entered a request.
+create function user_in_company(p_user int) returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from memberships m where m.user_id = p_user and m.company_id = app_cid()) $$;
+grant execute on function user_in_company(int) to app_user;
+create policy p_users on users for select using (user_in_company(users.id) and app_role() is not null);
 create policy p_members on memberships for select using (user_id = app_uid());
 create policy p_sites on sites for select using (company_id = app_cid() and (app_role() in ('hr','finance') or id = app_site()));
 create policy p_assign_read on assignments for select using (company_id = app_cid() and (app_role() in ('hr','finance') or site_id = app_site()));
@@ -606,7 +611,8 @@ end $$;
 -- Rules (kept simple and written down so they can be changed with the client):
 --  * daily-paid workers: pay = (days present + paid leave days) x daily wage; annual and sick leave are paid, unpaid leave and absence are not
 --  * Friday is the weekly day off; a paid leave does not count Fridays
---  * overtime = hours x (daily wage / 8) x 1.5
+--  * overtime = hours x (daily wage / 8) x the company's overtime factor (1.5 unless HR changes it; each run keeps the factor it was built with)
+--  * allowances and penalties are entered by HR for a month before the run is built; a penalty never takes more than the pay it comes from
 --  * an approved advance is taken back in instalments from the month it was approved (the last instalment takes the remainder);
 --    a deduction never takes more than the month's pay, and what is left over moves to the next month
 --  * HR builds the run, finance (a different person) approves it after the month has ended, then marks it paid (simulated: no bank file)
@@ -637,9 +643,12 @@ create table payroll_lines (
   employee_id int not null,
   present_days int not null, paid_leave_days int not null, unpaid_leave_days int not null, absent_days int not null, unrecorded_days int not null,
   overtime_hours numeric(6,2) not null, daily_wage numeric(8,2) not null,
-  base numeric(12,2) not null, overtime_pay numeric(12,2) not null, advance_deduction numeric(12,2) not null default 0,
-  net numeric(12,2) generated always as (base + overtime_pay - advance_deduction) stored,
-  check (advance_deduction >= 0 and net >= 0),
+  overtime_mult numeric(3,2) not null default 1.5,
+  base numeric(12,2) not null, overtime_pay numeric(12,2) not null,
+  allowances numeric(12,2) not null default 0, penalties numeric(12,2) not null default 0, penalties_asked numeric(12,2) not null default 0,
+  advance_deduction numeric(12,2) not null default 0,
+  net numeric(12,2) generated always as (base + overtime_pay + allowances - penalties - advance_deduction) stored,
+  check (advance_deduction >= 0 and allowances >= 0 and penalties >= 0 and net >= 0),
   unique (run_id, employee_id),
   foreign key (employee_id, company_id, tenant_id) references employees (id, company_id, tenant_id)
 );
@@ -686,6 +695,46 @@ create policy p_runs on payroll_runs for select using (company_id = app_cid() an
 create policy p_lines on payroll_lines for select using (company_id = app_cid() and app_role() in ('hr','finance'));
 create policy p_deds on advance_deductions for select using (company_id = app_cid() and app_role() in ('hr','finance'));
 grant select on wages, payroll_runs, payroll_lines, advance_deductions to app_user;
+
+-- company pay rules (one row per company, made the first time HR saves them) and the month's allowances and penalties
+create table pay_settings (
+  id serial primary key,
+  tenant_id int not null, company_id int not null unique,
+  overtime_multiplier numeric(3,2) not null default 1.5 check (overtime_multiplier between 1 and 3),
+  foreign key (company_id, tenant_id) references companies (id, tenant_id)
+);
+create table payroll_adjustments (
+  id serial primary key,
+  tenant_id int not null, company_id int not null, employee_id int not null,
+  month date not null check (month = date_trunc('month', month)::date),
+  kind text not null check (kind in ('allowance','penalty')),
+  amount numeric(10,2) not null check (amount > 0 and amount <= 5000),
+  note text not null check (btrim(note) <> '' and length(note) <= 120),
+  created_by int references users, created_at timestamptz not null default now(),
+  foreign key (employee_id, company_id, tenant_id) references employees (id, company_id, tenant_id)
+);
+create index on payroll_adjustments (company_id, month);
+alter table pay_settings enable row level security;
+alter table payroll_adjustments enable row level security;
+create policy p_pay_settings on pay_settings for select using (company_id = app_cid() and app_role() in ('hr','finance'));
+create policy p_adjustments on payroll_adjustments for select using (company_id = app_cid() and app_role() in ('hr','finance'));
+grant select on pay_settings, payroll_adjustments to app_user;
+create trigger audit_pay_settings after insert or update on pay_settings for each row execute function audit();
+create trigger audit_payroll_adjustments after insert or delete on payroll_adjustments for each row execute function audit();
+create trigger audit_approval_flows after update on approval_flows for each row execute function audit();
+
+-- backstop below the functions: nothing is added to or taken from a month whose payroll is approved or paid
+create function adjustment_guard() returns trigger language plpgsql security definer set search_path = public as $$
+declare r payroll_adjustments%rowtype;
+begin
+  if tg_op = 'DELETE' then r := old; else r := new; end if;
+  if payroll_locked(r.company_id, r.month, r.month) then raise exception 'MONTH_LOCKED'; end if;
+  return r;
+end $$;
+create trigger payroll_adjustments_guard before insert or delete on payroll_adjustments for each row execute function adjustment_guard();
+
+create function pay_overtime_mult() returns numeric language sql stable security definer set search_path = public as
+  $$ select coalesce((select overtime_multiplier from pay_settings where company_id = app_cid()), 1.5) $$;
 
 -- is any day between the two dates inside a month whose payroll is approved or paid
 create function payroll_locked(p_company int, p_from date, p_to date) returns boolean
@@ -747,12 +796,14 @@ $$;
 create function payroll_fingerprint(p_month date) returns text
 language sql stable security definer set search_path = public as $$
   select md5(coalesce((select string_agg(concat_ws(':', c.employee_id, c.present, c.paid_leave, c.unpaid_leave, c.absent, c.unrecorded, c.overtime, c.wage), ',' order by c.employee_id) from payroll_calc(p_month) c), '')
-    || '|' || coalesce((select string_agg(concat_ws(':', a.request_id, a.amount - a.paid, a.taken), ',' order by a.request_id) from payroll_advances(p_month) a where a.amount > a.paid), ''))
+    || '|' || coalesce((select string_agg(concat_ws(':', a.request_id, a.amount - a.paid, a.taken), ',' order by a.request_id) from payroll_advances(p_month) a where a.amount > a.paid), '')
+    || '|' || pay_overtime_mult()::text
+    || '|' || coalesce((select string_agg(concat_ws(':', x.id, x.employee_id, x.kind, x.amount), ',' order by x.id) from payroll_adjustments x where x.company_id = app_cid() and x.month = date_trunc('month', p_month)::date), ''))
 $$;
 
 create function payroll_build(p_month date) returns int
 language plpgsql security definer set search_path = public as $$
-declare m date := date_trunc('month', p_month)::date; run payroll_runs%rowtype; had boolean; t int; a record; ln payroll_lines%rowtype; planned numeric; d numeric;
+declare m date := date_trunc('month', p_month)::date; run payroll_runs%rowtype; had boolean; t int; a record; ln payroll_lines%rowtype; planned numeric; d numeric; mult numeric := pay_overtime_mult();
 begin
   perform guard('hr');
   if m > date_trunc('month', current_date)::date or m < date_trunc('month', current_date - interval '12 months')::date then raise exception 'BAD_MONTH'; end if;
@@ -771,10 +822,17 @@ begin
     update payroll_runs set built_by = app_uid(), built_at = now() where id = run.id;
   end if;
   insert into payroll_lines (tenant_id, company_id, run_id, employee_id, present_days, paid_leave_days, unpaid_leave_days, absent_days, unrecorded_days,
-                             overtime_hours, daily_wage, base, overtime_pay)
-    select t, app_cid(), run.id, c.employee_id, c.present, c.paid_leave, c.unpaid_leave, c.absent, c.unrecorded, c.overtime, c.wage,
-           round(c.wage * (c.present + c.paid_leave), 2), round(c.overtime * c.wage / 8 * 1.5, 2)
-    from payroll_calc(m) c;
+                             overtime_hours, daily_wage, overtime_mult, base, overtime_pay, allowances, penalties_asked, penalties)
+    select t, app_cid(), run.id, c.employee_id, c.present, c.paid_leave, c.unpaid_leave, c.absent, c.unrecorded, c.overtime, c.wage, mult,
+           round(c.wage * (c.present + c.paid_leave), 2), round(c.overtime * c.wage / 8 * mult, 2),
+           coalesce(j.allow, 0), coalesce(j.pen, 0),
+           least(coalesce(j.pen, 0), round(c.wage * (c.present + c.paid_leave), 2) + round(c.overtime * c.wage / 8 * mult, 2) + coalesce(j.allow, 0))
+    from payroll_calc(m) c
+    left join (select employee_id, sum(amount) filter (where kind = 'allowance') allow, sum(amount) filter (where kind = 'penalty') pen
+               from payroll_adjustments where company_id = app_cid() and month = m group by employee_id) j on j.employee_id = c.employee_id;
+  -- an allowance or penalty for a worker who has no pay line this month would silently be lost: stop and say so
+  if exists (select 1 from payroll_adjustments x where x.company_id = app_cid() and x.month = m
+             and not exists (select 1 from payroll_lines l where l.run_id = run.id and l.employee_id = x.employee_id)) then raise exception 'ADJ_NO_LINE'; end if;
   for a in select * from payroll_advances(m) x where x.amount > x.paid and exists (select 1 from payroll_lines l where l.run_id = run.id and l.employee_id = x.employee_id) loop
     select * into ln from payroll_lines where run_id = run.id and employee_id = a.employee_id for update;
     planned := case when a.taken + 1 >= a.installments then a.amount - a.paid else least(a.amount - a.paid, round(a.amount / a.installments, 2)) end;
@@ -920,7 +978,7 @@ begin
 end $$;
 
 -- Cost of approved days worked, per month and site. A worker's wage is the one saved in that month's payroll run when there is one,
--- otherwise the current wage. Overtime pays wage / 8 x 1.5 per hour, the same rule payroll uses.
+-- otherwise the current wage. Overtime pays wage / 8 x the overtime factor per hour, the same rule payroll uses.
 create function labor_cost(p_from date, p_to date) returns table (mth date, site_id int, days int, workers int, overtime numeric, base numeric, overtime_pay numeric, no_wage_days int)
 language plpgsql stable security definer set search_path = public as $$
 #variable_conflict use_column
@@ -928,14 +986,14 @@ begin
   perform guard('hr','finance');
   return query
   with r as (
-    select a.employee_id, a.site_id, a.overtime, date_trunc('month', a.work_date)::date m, coalesce(l.daily_wage, w.daily_wage) wage
+    select a.employee_id, a.site_id, a.overtime, date_trunc('month', a.work_date)::date m, coalesce(l.daily_wage, w.daily_wage) wage, coalesce(l.overtime_mult, pay_overtime_mult()) mult
     from attendance a
     left join payroll_runs pr on pr.company_id = a.company_id and pr.month = date_trunc('month', a.work_date)::date
     left join payroll_lines l on l.run_id = pr.id and l.employee_id = a.employee_id
     left join wages w on w.employee_id = a.employee_id
     where a.company_id = app_cid() and a.state = 'approved' and a.status = 'present' and a.work_date between p_from and p_to)
   select r.m, r.site_id, count(*)::int, count(distinct r.employee_id)::int, sum(r.overtime),
-         sum(coalesce(r.wage, 0))::numeric, round(sum(coalesce(r.wage, 0) * r.overtime / 8 * 1.5), 2), (count(*) filter (where r.wage is null))::int
+         sum(coalesce(r.wage, 0))::numeric, round(sum(coalesce(r.wage, 0) * r.overtime / 8 * r.mult), 2), (count(*) filter (where r.wage is null))::int
   from r group by r.m, r.site_id order by r.m, r.site_id;
 end $$;
 
@@ -952,6 +1010,35 @@ begin
     select c.mth, c.site_id, c.days, c.workers, c.overtime, c.base, c.overtime_pay, c.no_wage_days
     from labor_cost(pr.starts_on, least(coalesce(pr.ends_on, current_date), current_date)) c
     join sites s on s.id = c.site_id and s.project_id = pr.id;
+end $$;
+
+-- What a project costs besides labor: purchases (counted when received), petty-cash expenses (counted when posted),
+-- and purchases approved but not yet received (shown apart as committed, never added to what is spent).
+create function project_other_cost(p_project int) returns table (mth date, source text, n int, amount numeric)
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+begin
+  perform guard('hr','finance');
+  if not exists (select 1 from projects where id = p_project and company_id = app_cid()) then raise exception 'NOT_FOUND'; end if;
+  return query
+    select date_trunc('month', o.received_at)::date, 'purchase'::text, count(*)::int, sum(o.total)
+      from purchase_orders o where o.company_id = app_cid() and o.project_id = p_project and o.state = 'received' group by 1
+    union all
+    select date_trunc('month', o.decided_at)::date, 'committed'::text, count(*)::int, sum(o.total)
+      from purchase_orders o where o.company_id = app_cid() and o.project_id = p_project and o.state = 'approved' group by 1
+    union all
+    select date_trunc('month', c.entry_date)::date, 'cash'::text, count(*)::int, sum(c.amount)
+      from cash_entries c where c.company_id = app_cid() and c.project_id = p_project and c.kind = 'expense' and c.state = 'posted' group by 1
+    order by 1, 2;
+end $$;
+
+-- everything spent on a project so far: labor + received purchases + posted petty-cash expenses
+create function project_spent(p_project int) returns numeric
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform guard('hr','finance');
+  return (select coalesce(sum(c.base + c.overtime_pay), 0) from project_cost(p_project) c)
+       + (select coalesce(sum(o.amount), 0) from project_other_cost(p_project) o where o.source in ('purchase','cash'));
 end $$;
 
 -- paid leave is pay without a site, so it cannot be put on a project
@@ -980,7 +1067,7 @@ begin
     (select coalesce(sum(c.base + c.overtime_pay), 0) from labor_cost(m, (m + interval '1 month - 1 day')::date) c),
     labor_leave_cost(m),
     case when rid is not null then (select coalesce(sum(l.base + l.overtime_pay), 0) from payroll_lines l where l.run_id = rid)
-         else (select coalesce(sum(coalesce(c.wage, 0) * (c.present + c.paid_leave) + round(c.overtime * coalesce(c.wage, 0) / 8 * 1.5, 2)), 0) from payroll_calc(m) c) end;
+         else (select coalesce(sum(coalesce(c.wage, 0) * (c.present + c.paid_leave) + round(c.overtime * coalesce(c.wage, 0) / 8 * pay_overtime_mult(), 2)), 0) from payroll_calc(m) c) end;
 end $$;
 
 -- ============ alerts ============
@@ -1017,7 +1104,7 @@ begin
     from employees e where e.company_id = app_cid() and e.status <> 'ended' and not exists (select 1 from wages w where w.employee_id = e.id) having count(*) > 0;
   return query select case when k.spent >= p.budget then 'BUDGET_OVER' else 'BUDGET_NEAR' end, case when k.spent >= p.budget then 'block' else 'follow' end,
       round(k.spent / p.budget * 100)::int, p.id, p.code
-    from projects p cross join lateral (select coalesce(sum(c.base + c.overtime_pay), 0) spent from project_cost(p.id) c) k
+    from projects p cross join lateral (select project_spent(p.id) spent) k
     where p.company_id = app_cid() and p.state = 'active' and k.spent >= p.budget * 0.8;
   return query select case x.state when 'draft' then 'PAYROLL_APPROVE' else 'PAYROLL_PAY' end, 'follow'::text, 1, x.id, to_char(x.month, 'YYYY-MM')
     from payroll_runs x where x.company_id = app_cid() and ((x.state = 'draft' and x.month < mstart) or x.state = 'approved');
@@ -1915,3 +2002,164 @@ begin
   insert into audit_log (tenant_id, company_id, user_id, table_name, row_id, action) values (my_tenant(), app_cid(), app_uid(), 'backup', 0, 'export');
   return jsonb_build_object('company', comp, 'tables', tables);
 end $$;
+
+
+-- ============ pay rules, allowances and penalties (HR) ============
+insert into permission_catalog (action, role, area) values ('add_adjustment','hr','payroll'),('remove_adjustment','hr','payroll'),('set_pay_rules','hr','payroll');
+
+create function add_adjustment(p_employee int, p_month date, p_kind text, p_amount numeric, p_note text) returns void
+language plpgsql security definer set search_path = public as $$
+declare e employees%rowtype; m date := date_trunc('month', p_month)::date;
+begin
+  perform guard('hr');
+  if m > date_trunc('month', current_date)::date or m < date_trunc('month', current_date - interval '12 months')::date then raise exception 'BAD_MONTH'; end if;
+  select * into e from employees where id = p_employee and company_id = app_cid();
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if payroll_locked(app_cid(), m, m) then raise exception 'MONTH_LOCKED'; end if;
+  insert into payroll_adjustments (tenant_id, company_id, employee_id, month, kind, amount, note, created_by)
+    values (e.tenant_id, e.company_id, e.id, m, p_kind, p_amount, btrim(p_note), app_uid());
+end $$;
+
+create function remove_adjustment(p_id int) returns void
+language plpgsql security definer set search_path = public as $$
+declare x payroll_adjustments%rowtype;
+begin
+  perform guard('hr');
+  select * into x from payroll_adjustments where id = p_id and company_id = app_cid();
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if payroll_locked(app_cid(), x.month, x.month) then raise exception 'MONTH_LOCKED'; end if;
+  delete from payroll_adjustments where id = x.id;
+end $$;
+
+-- the overtime factor, and the point where a longer or larger request also needs finance (the second step of each chain)
+create function pay_rules() returns table (overtime_multiplier numeric, advance_from numeric, leave_from numeric)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform guard('hr','finance');
+  return query select pay_overtime_mult(),
+    (select f.min_value from approval_flows f where f.company_id = app_cid() and f.kind = 'advance' and f.step_no = 2),
+    (select f.min_value from approval_flows f where f.company_id = app_cid() and f.kind = 'leave' and f.step_no = 2);
+end $$;
+
+create function set_pay_rules(p_overtime numeric, p_advance_from numeric, p_leave_from numeric) returns void
+language plpgsql security definer set search_path = public as $$
+declare t int;
+begin
+  perform guard('hr');
+  if p_overtime is null or p_overtime < 1 or p_overtime > 3 then raise exception 'BAD_RATE'; end if;
+  if p_advance_from is null or p_advance_from < 100 or p_advance_from > 5000 then raise exception 'BAD_LIMIT'; end if;
+  if p_leave_from is null or p_leave_from < 1 or p_leave_from > 60 or p_leave_from <> trunc(p_leave_from) then raise exception 'BAD_LIMIT'; end if;
+  select tenant_id into t from companies where id = app_cid();
+  insert into pay_settings (tenant_id, company_id, overtime_multiplier) values (t, app_cid(), round(p_overtime, 2))
+    on conflict (company_id) do update set overtime_multiplier = excluded.overtime_multiplier;
+  update approval_flows set min_value = p_advance_from where company_id = app_cid() and kind = 'advance' and step_no = 2;
+  update approval_flows set min_value = p_leave_from where company_id = app_cid() and kind = 'leave' and step_no = 2;
+end $$;
+
+-- ============ departments (organisation chart) ============
+create table departments (
+  id serial primary key,
+  tenant_id int not null, company_id int not null,
+  code text not null, name_ar text not null, name_en text not null,
+  parent_id int, head_id int,
+  created_by int, created_at timestamptz not null default now(),
+  constraint departments_code_check check (code ~ '^[A-Z0-9-]{2,12}$'),
+  constraint departments_name_check check (length(btrim(name_ar)) between 2 and 80 and length(btrim(name_en)) between 2 and 80),
+  constraint departments_code_unique unique (company_id, code),
+  constraint departments_not_own_parent check (parent_id is distinct from id),
+  unique (id, company_id, tenant_id),
+  foreign key (company_id, tenant_id) references companies (id, tenant_id),
+  foreign key (parent_id, company_id, tenant_id) references departments (id, company_id, tenant_id),
+  foreign key (head_id, company_id, tenant_id) references employees (id, company_id, tenant_id)
+);
+alter table employees add column department_id int;
+alter table employees add foreign key (department_id, company_id, tenant_id) references departments (id, company_id, tenant_id);
+create trigger audit_departments after insert or update or delete on departments for each row execute function audit();
+alter table departments enable row level security;
+create policy p_departments on departments for select using (company_id = app_cid() and app_role() in ('hr','finance'));
+grant select on departments to app_user;
+grant usage on sequence departments_id_seq to app_user;
+
+-- a department can never sit under itself, however far down
+create function dept_would_loop(p_id int, p_parent int) returns boolean
+language sql stable security definer set search_path = public as $$
+  with recursive up as (
+    select id, parent_id from departments where id = p_parent and company_id = app_cid()
+    union all
+    select d.id, d.parent_id from departments d join up on d.id = up.parent_id where d.company_id = app_cid()
+  ) select exists (select 1 from up where id = p_id) $$;
+
+create function add_department(p_code text, p_name_ar text, p_name_en text, p_parent int, p_head int) returns int
+language plpgsql security definer set search_path = public as $$
+declare id int;
+begin
+  perform guard('hr');
+  if p_head is not null and not exists (select 1 from employees where employees.id = p_head and company_id = app_cid() and status <> 'ended') then
+    raise exception 'BAD_HEAD'; end if;
+  insert into departments (tenant_id, company_id, code, name_ar, name_en, parent_id, head_id, created_by)
+    values (my_tenant(), app_cid(), upper(btrim(p_code)), btrim(p_name_ar), btrim(p_name_en), p_parent, p_head, app_uid())
+    returning departments.id into id;
+  return id;
+end $$;
+
+create function set_department(p_id int, p_name_ar text, p_name_en text, p_parent int, p_head int) returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  perform guard('hr');
+  if p_parent is not null and (p_parent = p_id or dept_would_loop(p_id, p_parent)) then raise exception 'DEPT_CYCLE'; end if;
+  if p_head is not null and not exists (select 1 from employees where employees.id = p_head and company_id = app_cid() and status <> 'ended') then
+    raise exception 'BAD_HEAD'; end if;
+  update departments set name_ar = btrim(p_name_ar), name_en = btrim(p_name_en), parent_id = p_parent, head_id = p_head
+    where departments.id = p_id and company_id = app_cid();
+  get diagnostics n = row_count;
+  if n = 0 then raise exception 'NOT_FOUND'; end if;
+  return n;
+end $$;
+
+create function remove_department(p_id int) returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  perform guard('hr');
+  if not exists (select 1 from departments where id = p_id and company_id = app_cid()) then raise exception 'NOT_FOUND'; end if;
+  if exists (select 1 from departments where parent_id = p_id) or exists (select 1 from employees where department_id = p_id) then
+    raise exception 'DEPT_NOT_EMPTY'; end if;
+  delete from departments where id = p_id and company_id = app_cid();
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- put workers in a department (or take them out with null); returns how many were changed
+create function set_employee_department(p_employees int[], p_dept int) returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  perform guard('hr');
+  if p_dept is not null and not exists (select 1 from departments where id = p_dept and company_id = app_cid()) then raise exception 'NOT_FOUND'; end if;
+  update employees set department_id = p_dept where employees.id = any(p_employees) and company_id = app_cid() and department_id is distinct from p_dept;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+grant execute on function add_department(text,text,text,int,int), set_department(int,text,text,int,int), remove_department(int), set_employee_department(int[],int), dept_would_loop(int,int) to app_user;
+insert into permission_catalog (action, role, area) values
+  ('add_department','hr','departments'),('set_department','hr','departments'),('remove_department','hr','departments'),('set_employee_department','hr','departments');
+
+-- ============ simulated bank transfer file ============
+-- Lists what a bank file would hold for a run that is already approved or paid. There are no bank accounts anywhere in the system:
+-- the "account" column is a made-up reference, and the file is labelled as a simulation.
+create function payroll_bank_file(p_run int) returns table (seq int, code text, name_ar text, name_en text, net numeric, state text)
+language plpgsql stable security definer set search_path = public as $$
+declare s text;
+begin
+  perform guard('finance');
+  select r.state into s from payroll_runs r where r.id = p_run and r.company_id = app_cid();
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if s = 'draft' then raise exception 'RUN_NOT_FINAL'; end if;
+  return query select (row_number() over (order by e.code))::int, e.code, e.name_ar, e.name_en, l.net, s
+    from payroll_lines l join employees e on e.id = l.employee_id
+    where l.run_id = p_run and l.net > 0 order by e.code;
+end $$;
+grant execute on function payroll_bank_file(int) to app_user;
+insert into permission_catalog (action, role, area) values ('payroll_bank_file','finance','payroll');

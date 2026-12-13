@@ -91,10 +91,15 @@ test('projects report: budget, spent and the month match the cost functions and 
     const p = (await admin.query('select starts_on from projects where code=$1 and company_id=$2', [row[0], cid])).rows[0];
     const want = (await admin.query(`select coalesce(sum(w.daily_wage + a.overtime * w.daily_wage / 8 * 1.5),0)::float s from attendance a join wages w on w.employee_id=a.employee_id
       where a.site_id=$1 and a.state='approved' and a.status='present' and a.work_date >= $2`, [site, p.starts_on])).rows[0].s;
-    near(row[5], want, 0.02, row[0] + ' spent');
+    const pid = (await admin.query('select id from projects where code=$1 and company_id=$2', [row[0], cid])).rows[0].id;
+    const extra = (await admin.query(`select (coalesce((select sum(total) from purchase_orders where project_id=$1 and state='received'),0)
+      + coalesce((select sum(amount) from cash_entries where project_id=$1 and kind='expense' and state='posted'),0))::float x`, [pid])).rows[0].x;
+    near(row[5], want + extra, 0.02, row[0] + ' spent');
     const wantMonth = (await admin.query(`select coalesce(sum(w.daily_wage + a.overtime * w.daily_wage / 8 * 1.5),0)::float s from attendance a join wages w on w.employee_id=a.employee_id
       where a.site_id=$1 and a.state='approved' and a.status='present' and a.work_date between $2 and $3`, [site, PREV_START, PREV_END])).rows[0].s;
-    near(row[7], wantMonth, 0.02, row[0] + ' month');
+    const extraMonth = (await admin.query(`select (coalesce((select sum(total) from purchase_orders where project_id=$1 and state='received' and received_at::date between $2 and $3),0)
+      + coalesce((select sum(amount) from cash_entries where project_id=$1 and kind='expense' and state='posted' and entry_date between $2 and $3),0))::float x`, [pid, PREV_START, PREV_END])).rows[0].x;
+    near(row[7], wantMonth + extraMonth, 0.02, row[0] + ' month');
     near(row[6], (row[5] / row[4]) * 100, 0.06, row[0] + ' percent');
   }
   assert.equal((await rep(fin, 'finance', 'projects', PM)).rows.length, 3);
@@ -106,7 +111,7 @@ test('payroll report: a message before the run, the run lines after, nothing for
   const id = (await q(hr, 'select payroll_build($1) id', [PREV_START]))[0].id;
   const r = await rep(hr, 'hr', 'payroll', PM);
   const t = (await admin.query('select count(*)::int c, sum(base)::float b, sum(overtime_pay)::float o, sum(advance_deduction)::float d, sum(net)::float n from payroll_lines where run_id=$1', [id])).rows[0];
-  assert.equal(r.rows.length, t.c); near(sum(col(r, 9)), t.b, 0.001); near(sum(col(r, 10)), t.o, 0.001); near(sum(col(r, 11)), t.d, 0.001); near(sum(col(r, 12)), t.n, 0.001);
+  assert.equal(r.rows.length, t.c); near(sum(col(r, 9)), t.b, 0.001); near(sum(col(r, 10)), t.o, 0.001); near(sum(col(r, 13)), t.d, 0.001); near(sum(col(r, 14)), t.n, 0.001); near(sum(col(r, 11)), 0, 0.001); near(sum(col(r, 12)), 0, 0.001);
   assert.ok(r.title.includes('مسودة'));
   assert.equal((await rep(sup, 'supervisor', 'payroll', PM)).rows.length, 0);
   assert.equal((await rep(oasis, 'hr', 'payroll', PM)).rows.length, 0);          // the other customer has no run
@@ -225,7 +230,7 @@ test('alerts: attendance missing and waiting match the raw data', async () => {
 
 test('alerts: project budget thresholds (80% and 100%), closed projects are quiet', async () => {
   const p = (await admin.query("select id, budget::float from projects where company_id=$1 and code='P-102'", [cid])).rows[0];
-  const spent = n((await q(hr, 'select coalesce(sum(base + overtime_pay),0) s from project_cost($1)', [p.id]))[0].s);
+  const spent = n((await q(hr, 'select project_spent($1) s', [p.id]))[0].s);
   const set = (b) => admin.query('update projects set budget=$1 where id=$2', [b, p.id]);
   await set(Math.ceil(spent / 0.79));
   assert.equal(find(await alerts(fin), 'BUDGET_NEAR', p.id), undefined, '79% is quiet');

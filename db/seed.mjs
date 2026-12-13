@@ -77,6 +77,18 @@ export async function seed(db, today) {
   await people(t1, c2, 12, () => s2);
   await people(t2, c3, 25, () => s3);
 
+  // a small organisation chart for the demo company, by trade
+  const dept = async (code, ar, en, parent) => (await one('insert into departments(tenant_id,company_id,code,name_ar,name_en,parent_id) values($1,$2,$3,$4,$5,$6) returning id', [t1, c1, code, ar, en, parent])).id;
+  const dOps = await dept('OPS', 'العمليات', 'Operations', null);
+  const dCiv = await dept('CIV', 'أعمال الإنشاء', 'Construction works', dOps);
+  const dMep = await dept('MEP', 'الأعمال الكهروميكانيكية', 'Electrical and plumbing', dOps);
+  const dEqp = await dept('EQP', 'المعدات', 'Equipment', dOps);
+  const dSup = await dept('SUP', 'الإشراف', 'Supervision', dOps);
+  await dept('ADM', 'الإدارة', 'Administration', null);
+  for (const [d, jobsIn] of [[dCiv, ['Laborer', 'Formwork carpenter', 'Steel fixer']], [dMep, ['Electrician', 'Plumber']], [dEqp, ['Equipment operator']], [dSup, ['Foreman']]])
+    await db.query('update employees set department_id=$1 where company_id=$2 and job_en = any($3)', [d, c1, jobsIn]);
+  await db.query('update departments set head_id=(select id from employees where company_id=$1 and job_en=$3 order by code limit 1) where id=$2', [c1, dSup, 'Foreman']);
+
   // made-up daily wages by job (SAR)
   await db.query(`insert into wages(tenant_id,company_id,employee_id,daily_wage)
     select tenant_id, company_id, id, case job_en when 'Laborer' then 85 when 'Formwork carpenter' then 130 when 'Steel fixer' then 130
@@ -217,6 +229,9 @@ export async function seedModules(db, today, who) {
   await cash(-5, 'expense', 480, 'housing', 'صيانة بسيطة في السكن');
   // purchases: one of each state (approved ones were decided by finance, never by the person who asked)
   const projects = (await db.query('select id from projects where company_id=$1 order by code', [c1])).rows.map((r) => r.id);
+  // two petty-cash expenses belong to projects, so the project cost shows more than labor and purchases
+  await db.query("update cash_entries set project_id=$1 where company_id=$2 and note='مستلزمات صغيرة للموقع'", [projects[0], c1]);
+  await db.query("update cash_entries set project_id=$1 where company_id=$2 and note='وقود للمعدات'", [projects[2], c1]);
   const po = async (code, supplier, proj, state, items, ago) => {
     const total = items.reduce((s, [, q, p]) => s + q * p, 0);
     const o = await ins('insert into purchase_orders(tenant_id,company_id,code,supplier,project_id,note,total,state,created_by,created_at,decided_by,decided_at,decision_note,received_by,received_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,now()-($10||\' days\')::interval,$11,$12,$13,$14,$15) returning id',

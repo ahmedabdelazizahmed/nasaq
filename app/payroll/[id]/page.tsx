@@ -22,10 +22,10 @@ export default async function Run({ params, searchParams }) {
   if (!run) notFound();
   const filter = ['all', 'flag', 'advance'].includes(sp.f) ? sp.f : 'all';
   const search = String(sp.s ?? '').trim();
-  const [tot] = await q(`select count(*)::int n, coalesce(sum(base),0)::float base, coalesce(sum(overtime_pay),0)::float ot, coalesce(sum(advance_deduction),0)::float ded, coalesce(sum(net),0)::float net,
+  const [tot] = await q(`select count(*)::int n, coalesce(sum(base),0)::float base, coalesce(sum(overtime_pay),0)::float ot, coalesce(sum(allowances),0)::float allow, coalesce(sum(penalties),0)::float pen, coalesce(sum(advance_deduction),0)::float ded, coalesce(sum(net),0)::float net,
       count(*) filter (where unrecorded_days > 0)::int unrecorded, coalesce(sum(unrecorded_days),0)::int unrecorded_days,
       count(*) filter (where advance_deduction > 0)::int with_adv from payroll_lines where run_id = $1`, [rid]);
-  const rows = await q(`select l.*, l.base::float base_f, l.overtime_pay::float ot_f, l.advance_deduction::float ded_f, l.net::float net_f, l.overtime_hours::float oth, l.daily_wage::float wage,
+  const rows = await q(`select l.*, l.base::float base_f, l.overtime_pay::float ot_f, l.allowances::float allow_f, l.penalties::float pen_f, l.advance_deduction::float ded_f, l.net::float net_f, l.overtime_hours::float oth, l.daily_wage::float wage,
       e.code, e.name_ar, e.name_en
     from payroll_lines l join employees e on e.id = l.employee_id
     where l.run_id = $1 and ($2 = '' or e.code ilike '%' || $2 || '%' or e.name_ar ilike '%' || $2 || '%' or e.name_en ilike '%' || $2 || '%')
@@ -60,7 +60,7 @@ export default async function Run({ params, searchParams }) {
       </section>
 
       <div className="row g-2 mb-3">
-        {[[t('عمال', 'Workers'), tot.n], [t('الأساسي', 'Base'), money(tot.base)], [t('إضافي', 'Overtime'), money(tot.ot)], [t('خصم سلف', 'Advances'), money(tot.ded)], [t('الصافي (ر.س)', 'Net (SAR)'), money(tot.net)]].map(([k, v]) =>
+        {[[t('عمال', 'Workers'), tot.n], [t('الأساسي', 'Base'), money(tot.base)], [t('إضافي', 'Overtime'), money(tot.ot)], [t('بدلات', 'Allowances'), money(tot.allow)], [t('خصومات', 'Penalties'), money(tot.pen)], [t('خصم سلف', 'Advances'), money(tot.ded)], [t('الصافي (ر.س)', 'Net (SAR)'), money(tot.net)]].map(([k, v]) =>
           <div className="col-6 col-md" key={String(k)}><div className="stat"><b className="num ltr" style={{ fontSize: '1.4rem' }}>{v}</b><span>{k}</span></div></div>)}
       </div>
 
@@ -74,10 +74,12 @@ export default async function Run({ params, searchParams }) {
           {me.role === 'finance' && u.can('payroll_approve') && run.state === 'draft' && <form action={approvePayroll}><input type="hidden" name="id" value={rid} /><button className="btn btn-primary" disabled={!canApprove}>{t('اعتمد الكشف', 'Approve the run')}</button></form>}
           {me.role === 'finance' && run.state === 'approved' && <>
             {u.can('payroll_pay') && <form action={payPayroll}><input type="hidden" name="id" value={rid} /><button className="btn btn-primary">{t('سجّل إنه اتدفع (محاكاة)', 'Mark as paid (simulated)')}</button></form>}
-            <form action={reopenPayroll} className="d-flex gap-1"><input type="hidden" name="id" value={rid} />
+            {u.can('payroll_reopen') && <form action={reopenPayroll} className="d-flex gap-1"><input type="hidden" name="id" value={rid} />
               <input className="form-control" name="note" required placeholder={t('سبب إعادة الفتح', 'Reason to reopen')} aria-label={t('سبب إعادة الفتح', 'Reason to reopen')} />
-              <button className="btn btn-outline-secondary">{t('رجّعه مسودة', 'Reopen')}</button></form>
+              <button className="btn btn-outline-secondary">{t('رجّعه مسودة', 'Reopen')}</button></form>}
           </>}
+          <Link className="btn btn-outline-secondary" href={`/payroll/${rid}/slips`}>{t('قسائم المرتب (طباعة)', 'Payslips (print)')}</Link>
+          {me.role === 'finance' && run.state !== 'draft' && u.can('payroll_bank_file') && <a className="btn btn-outline-secondary" href={`/payroll/${rid}/bank`}>{t('ملف التحويل البنكي (محاكاة)', 'Bank transfer file (simulated)')}</a>}
           <a className="btn btn-outline-secondary" href={`/payroll/${rid}/export`}>{t('نزّل الكشف (يفتح في إكسل)', 'Download (opens in Excel)')}</a>
           {me.role === 'hr' && run.state === 'draft' && <span className="small text-secondary">{t('الموارد البشرية بتجهّز، والمالية (شخص تاني) هي اللي تعتمد.', 'HR builds; finance (a different person) approves.')}</span>}
         </div>
@@ -95,13 +97,15 @@ export default async function Run({ params, searchParams }) {
         </nav>
         <div className="table-wrap"><table className="table"><thead><tr>
           <th>{t('العامل', 'Worker')}</th><th>{t('أجر/يوم', 'Wage/day')}</th><th>{t('حضور', 'Present')}</th><th>{t('إجازة مدفوعة', 'Paid leave')}</th><th>{t('غياب', 'Absent')}</th><th>{t('بدون أجر', 'Unpaid leave')}</th>
-          <th>{t('مش متسجل', 'Unrecorded')}</th><th>{t('ساعات إضافي', 'OT h')}</th><th>{t('الأساسي', 'Base')}</th><th>{t('إضافي', 'OT pay')}</th><th>{t('سلفة', 'Advance')}</th><th>{t('الصافي', 'Net')}</th></tr></thead><tbody>
+          <th>{t('مش متسجل', 'Unrecorded')}</th><th>{t('ساعات إضافي', 'OT h')}</th><th>{t('الأساسي', 'Base')}</th><th>{t('إضافي', 'OT pay')}</th><th>{t('بدل', 'Allow.')}</th><th>{t('خصم', 'Pen.')}</th><th>{t('سلفة', 'Advance')}</th><th>{t('الصافي', 'Net')}</th><th /></tr></thead><tbody>
           {rows.map((r) => <tr key={r.id}><td>{name(r)} <span className="text-secondary small ltr">{r.code}</span></td>
             <td className="num"><span className="ltr">{money(r.wage)}</span></td><td className="num">{r.present_days}</td><td className="num">{r.paid_leave_days}</td><td className="num">{r.absent_days}</td><td className="num">{r.unpaid_leave_days}</td>
             <td className="num">{r.unrecorded_days > 0 ? <span className="tag follow">{r.unrecorded_days}</span> : 0}</td>
             <td className="num"><span className="ltr">{r.oth}</span></td><td className="num"><span className="ltr">{money(r.base_f)}</span></td><td className="num"><span className="ltr">{money(r.ot_f)}</span></td>
-            <td className="num"><span className="ltr">{r.ded_f > 0 ? '−' + money(r.ded_f) : '—'}</span></td><td className="num"><span className="ltr"><b>{money(r.net_f)}</b></span></td></tr>)}
-          {rows.length === 0 && <tr><td colSpan={12} className="text-secondary p-3">{t('مفيش عمال بالشكل ده.', 'No workers match.')}</td></tr>}
+            <td className="num"><span className="ltr">{r.allow_f > 0 ? '+' + money(r.allow_f) : '—'}</span></td><td className="num"><span className="ltr">{r.pen_f > 0 ? '−' + money(r.pen_f) : '—'}</span></td>
+            <td className="num"><span className="ltr">{r.ded_f > 0 ? '−' + money(r.ded_f) : '—'}</span></td><td className="num"><span className="ltr"><b>{money(r.net_f)}</b></span></td>
+            <td><Link className="btn btn-sm btn-outline-secondary" href={`/payroll/${rid}/slips?e=${r.code}`}>{t('قسيمة', 'Slip')}</Link></td></tr>)}
+          {rows.length === 0 && <tr><td colSpan={15} className="text-secondary p-3">{t('مفيش عمال بالشكل ده.', 'No workers match.')}</td></tr>}
         </tbody></table></div>
         {tot.n > PAGE && <div className="p-3 text-secondary small border-top">{t(`معروض أول ${PAGE} بس. استخدم البحث، أو نزّل الملف فيه الكل.`, `First ${PAGE} shown. Use search, or download the file for everyone.`)}</div>}
       </section>

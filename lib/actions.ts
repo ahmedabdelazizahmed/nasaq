@@ -38,9 +38,13 @@ export async function toggleLang(f: FormData) {
 // run a change as the signed-in user; on a broken rule, come back with a readable reason
 async function change(back: string, fn: (c: any) => Promise<number>) {
   const { db } = await requireUser();
-  let n = 0, error = '';
-  try { n = await db(fn); } catch (e) { error = explain(e); }
-  redirect(`${back}${back.includes('?') ? '&' : '?'}${error ? 'error=' + error : 'done=' + n}`);
+  let n = 0, error = '', did = '';
+  // remember which database function ran first, so the page can say what happened
+  const spy = (c: any) => new Proxy(c, { get: (t, k) => k === 'query'
+    ? (sql: any, ...rest: any[]) => { if (!did) did = /^\s*select\s+([a-z_]+)\s*\(/i.exec(String(sql?.text ?? sql))?.[1]?.toLowerCase() ?? ''; return t.query(sql, ...rest); }
+    : t[k] });
+  try { n = await db((c: any) => fn(spy(c))); } catch (e) { error = explain(e); }
+  redirect(`${back}${back.includes('?') ? '&' : '?'}${error ? 'error=' + error : 'done=' + n + (did ? '&did=' + did : '')}`);
 }
 const back = (f: FormData) => `/attendance?site=${Number(f.get('site'))}&date=${String(f.get('date'))}`;
 
@@ -184,6 +188,22 @@ export async function setWage(f: FormData) {
   await change(back, async (c) => (await c.query('select set_wage($1,$2)', [num(f, 'employee'), num(f, 'wage')])).rowCount);
 }
 
+// allowances, penalties and pay rules
+export async function addAdjustment(f: FormData) {
+  const back = `/payroll/adjustments?m=${text(f, 'month')}`;
+  await change(back, async (c) => {
+    const e = (await c.query('select id from employees where code = $1', [text(f, 'code').toUpperCase()])).rows[0];
+    if (!e) throw Object.assign(new Error('NOT_FOUND'), {});
+    return (await c.query('select add_adjustment($1,$2,$3,$4,$5)', [e.id, text(f, 'month') + '-01', text(f, 'kind'), num(f, 'amount'), text(f, 'note')])).rowCount;
+  });
+}
+export async function removeAdjustment(f: FormData) {
+  await change(`/payroll/adjustments?m=${text(f, 'month')}`, async (c) => (await c.query('select remove_adjustment($1)', [num(f, 'id')])).rowCount);
+}
+export async function savePayRules(f: FormData) {
+  await change('/payroll/rules', async (c) => (await c.query('select set_pay_rules($1,$2,$3)', [num(f, 'overtime'), num(f, 'advance_from'), num(f, 'leave_from')])).rowCount);
+}
+
 // projects and labor cost
 const nullIfEmpty = (v: string) => (v === '' ? null : v);
 export async function createProject(f: FormData) {
@@ -304,4 +324,31 @@ export async function verifyBackup(f: FormData) {
     to = `/backup?checked=${r.tables}x${r.rows}&at=${encodeURIComponent(String(r.exportedAt).slice(0, 16))}`;
   } catch (e) { to = `/backup?error=${e instanceof BackupError ? e.code : explain(e)}`; }
   redirect(to);
+}
+
+// ---- departments ----
+const headId = async (c: any, f: FormData) => {
+  const code = text(f, 'head').toUpperCase();
+  if (!code) return null;
+  const e = (await c.query('select id from employees where code = $1', [code])).rows[0];
+  if (!e) throw Object.assign(new Error('NOT_FOUND'), {});
+  return e.id;
+};
+export async function addDepartment(f: FormData) {
+  await change('/departments', async (c) => (await c.query('select add_department($1,$2,$3,$4,$5)', [text(f, 'code'), text(f, 'name_ar'), text(f, 'name_en'), intOrNull(f, 'parent'), await headId(c, f)])).rowCount);
+}
+export async function saveDepartment(f: FormData) {
+  await change('/departments', async (c) => (await c.query('select set_department($1,$2,$3,$4,$5)', [num(f, 'id'), text(f, 'name_ar'), text(f, 'name_en'), intOrNull(f, 'parent'), await headId(c, f)])).rowCount);
+}
+export async function removeDepartment(f: FormData) {
+  await change('/departments', async (c) => (await c.query('select remove_department($1)', [num(f, 'id')])).rowCount);
+}
+export async function moveToDepartment(f: FormData) {
+  await change('/departments', async (c) => {
+    const codes = [...new Set(text(f, 'codes').toUpperCase().split(/[\s,;،]+/).filter(Boolean))];
+    if (codes.length === 0 || codes.length > 300) throw Object.assign(new Error('BAD_CODES'), {});
+    const rows = (await c.query('select id, code from employees where code = any($1)', [codes])).rows;
+    if (rows.length !== codes.length) throw Object.assign(new Error('NOT_FOUND'), {});
+    return (await c.query('select set_employee_department($1,$2)', [rows.map((r: any) => r.id), intOrNull(f, 'dept')])).rows[0].set_employee_department;
+  });
 }

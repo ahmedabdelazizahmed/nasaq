@@ -48,7 +48,7 @@ export default async function ImportPreview({ params, searchParams }) {
         </div>
         {bad.length > 0 ? <div className="alert alert-danger">{t('مفيش حاجة اتحفظت. صلّح الصفوف اللي فيها مشكلة في الملف وارفعه تاني. الاستيراد كله بيتنفذ أو ولا حاجة.', 'Nothing was saved. Fix the rows with problems in the file and upload it again. The import is applied as a whole or not at all.')}</div>
           : <div className="d-flex gap-2 mb-3 align-items-center">
-              <form action={applyImport}><input type="hidden" name="id" value={id} /><button className="btn btn-primary">{t(`نفّذ الاستيراد (${count('create')} جديد، ${count('update')} تعديل)`, `Apply import (${count('create')} new, ${count('update')} updates)`)}</button></form>
+              {u.can('import_apply') && <form action={applyImport}><input type="hidden" name="id" value={id} /><button className="btn btn-primary">{t(`نفّذ الاستيراد (${count('create')} جديد، ${count('update')} تعديل)`, `Apply import (${count('create')} new, ${count('update')} updates)`)}</button></form>}
               <form action={discardImport}><input type="hidden" name="id" value={id} /><button className="btn btn-outline-secondary">{t('إلغاء', 'Discard')}</button></form>
             </div>}
         <section className="panel">

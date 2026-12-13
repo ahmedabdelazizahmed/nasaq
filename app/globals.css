@@ -142,3 +142,15 @@ html body .btn-primary { --bs-btn-bg: var(--accent); --bs-btn-border-color: var(
 /* the menu got long: slimmer items, and it scrolls on its own if the screen is short */
 .side a.nav-item { padding: .42rem .75rem; }
 @media (min-width: 992px) { .side { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; } }
+
+/* ---- payslips ---- */
+.slips { max-width: 760px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.slip { position: relative; background: #fff; border: 1px solid var(--line); border-radius: .4rem; padding: 1.25rem 1.5rem; margin-bottom: 1rem; break-after: page; }
+.slip header { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--line); padding-bottom: .6rem; margin-bottom: .8rem; }
+.slip-who { margin-bottom: .6rem; }
+.slip-table { max-width: 100%; margin-bottom: .6rem; }
+.slip-table td.num, .slip-table th.num { text-align: end; }
+.slip-draft { margin-inline-start: .6rem; border: 1px solid #7a4a00; color: #7a4a00; background: #fff0cc; padding: .1rem .6rem; border-radius: .3rem; font-size: .8rem; font-weight: 600; }
+@page slip { size: A4 portrait; margin: 12mm; }
+.slips { page: slip; }
+@media print { .slips { max-width: none; padding: 0; } .slip { border: 0; margin: 0; padding: 0 0 1rem; } }

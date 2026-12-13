@@ -26,21 +26,21 @@ export default async function Vehicle({ params, searchParams }) {
       <p className="mb-3"><Link href="/vehicles">{t('← رجوع للمركبات', '← Back to vehicles')}</Link> · {K[v.kind]} · <span className={'tag ' + (v.status === 'active' ? 'ok' : v.status === 'maintenance' ? 'follow' : '')}>{S[v.status]}</span></p>
       <div className="row g-3 mb-3">{sums.map((s) => <div className="col-6 col-lg-3" key={s.kind}><div className="stat"><span className="small">{LK[s.kind]} ({s.n})</span><b className="fs-5"><span className="ltr">{money(s.total)}</span></b></div></div>)}</div>
       {me.role === 'hr' && !retired && <>
-        <section className="panel"><header><h2>{t('سجّل مصروف أو صيانة', 'Record a cost or service')}</h2></header>
+        {u.can('log_vehicle') && <section className="panel"><header><h2>{t('سجّل مصروف أو صيانة', 'Record a cost or service')}</h2></header>
           <form action={logVehicle} className="row g-2 p-3 align-items-end"><input type="hidden" name="id" value={id} />
             <Field label={t('التاريخ', 'Date')} id="date" col="col-md-2"><input id="date" className="form-control ltr" type="date" name="date" defaultValue={today()} required /></Field>
             <Field label={t('النوع', 'Type')} id="lk" col="col-md-2"><select id="lk" className="form-select" name="kind">{Object.entries(LK).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
             <Field label={t('المبلغ', 'Amount')} id="amount" col="col-md-2"><input id="amount" className="form-control ltr" type="number" name="amount" min="0" max="1000000" step="0.01" /></Field>
             <Field label={t('قراءة العداد', 'Odometer')} id="odometer" col="col-md-2"><input id="odometer" className="form-control ltr" type="number" name="odometer" min="0" max="5000000" step="1" /></Field>
             <Field label={t('ملاحظة', 'Note')} id="note" col="col-md-4"><input id="note" className="form-control" name="note" maxLength={300} /></Field>
-            <div className="col-12"><button className="btn btn-primary">{t('سجّل', 'Record')}</button></div></form></section>
-        <section className="panel"><header><h2>{t('الحالة والسواق والموقع', 'State, driver and site')}</h2></header>
+            <div className="col-12"><button className="btn btn-primary">{t('سجّل', 'Record')}</button></div></form></section>}
+        {u.can('set_vehicle') && <section className="panel"><header><h2>{t('الحالة والسواق والموقع', 'State, driver and site')}</h2></header>
           <form action={setVehicle} className="row g-2 p-3 align-items-end"><input type="hidden" name="id" value={id} />
             <Field label={t('الحالة', 'State')} id="status" col="col-md-3"><select id="status" className="form-select" name="status" defaultValue={v.status}>{Object.entries(S).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
             <Field label={t('السواق', 'Driver')} id="driver" col="col-md-4"><select id="driver" className="form-select" name="driver" defaultValue={v.driver_id ?? ''}><option value="">—</option>{drivers.map((d: any) => <option key={d.id} value={d.id}>{d.code} {name(d)}</option>)}</select></Field>
             <Field label={t('الموقع', 'Site')} id="site" col="col-md-3"><select id="site" className="form-select" name="site" defaultValue={v.site_id ?? ''}><option value="">—</option>{sites.map((s: any) => <option key={s.id} value={s.id}>{name(s)}</option>)}</select></Field>
             <div className="col-md-2"><button className="btn btn-outline-secondary w-100">{t('حفظ', 'Save')}</button></div></form>
-          <p className="small text-secondary px-3 pb-3 m-0">{t('«خارج الخدمة» نهائي: بعدها مينفعش يتسجل على المركبة حاجة ولا تتغير حالتها.', '"Retired" is final: nothing can be recorded on the vehicle or changed after that.')}</p></section></>}
+          <p className="small text-secondary px-3 pb-3 m-0">{t('«خارج الخدمة» نهائي: بعدها مينفعش يتسجل على المركبة حاجة ولا تتغير حالتها.', '"Retired" is final: nothing can be recorded on the vehicle or changed after that.')}</p></section>}</>}
       <section className="panel"><header><h2>{t('آخر السجلات', 'Latest records')}</h2></header>
         {logs.length === 0 ? <Empty text={t('مفيش سجلات.', 'No records.')} /> : <div className="table-wrap"><table className="table"><thead><tr><th>{t('التاريخ', 'Date')}</th><th>{t('النوع', 'Type')}</th><th>{t('المبلغ', 'Amount')}</th><th>{t('العداد', 'Odometer')}</th><th>{t('ملاحظة', 'Note')}</th></tr></thead><tbody>
           {logs.map((l, i) => <tr key={i}><td className="num"><span className="ltr">{ltr(l.d)}</span></td><td>{LK[l.kind]}</td><td className="num"><span className="ltr">{money(l.amount)}</span></td><td className="num"><span className="ltr">{l.odometer ?? ''}</span></td><td>{l.note}</td></tr>)}

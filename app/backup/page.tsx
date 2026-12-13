@@ -13,7 +13,7 @@ export default async function Backup({ searchParams }) {
     <Shell u={u} path="/backup" title={t('النسخ الاحتياطي', 'Backup')} sp={sp}>
       <div className="alert alert-warning small">{t('النسخة دي بتحمّل بيانات شركتك بس (العمال والحضور والمرتبات والعقود وغيرها وسجل المراجعة)، من غير كلمات المرور. بتتحمّل ملف مضغوط فيه مجموع رقمي يكشف أي تعديل. الاستعادة الكاملة بتتعمل من سطر الأوامر على القاعدة كلها (مش من الشاشة) عشان محدش يمسح بيانات شغالة بضغطة زر.', 'This downloads your company data only (workers, attendance, payroll, contracts and more, with the audit log), without passwords. It is a compressed file with a checksum that exposes any edit. A full restore is done from the command line on the whole database, not from the screen, so nobody wipes live data with one click.')}</div>
       <section className="panel"><header><h2>{t('١. حمّل نسخة', '1. Download a backup')}</h2></header>
-        <div className="p-3"><a className="btn btn-primary" href="/backup/download">{t('نزّل نسخة احتياطية دلوقتي', 'Download a backup now')}</a>
+        <div className="p-3">{u.can('backup_export') ? <a className="btn btn-primary" href="/backup/download">{t('نزّل نسخة احتياطية دلوقتي', 'Download a backup now')}</a> : <span className="text-secondary">{t('تحميل النسخة مقفول بالصلاحيات.', 'Downloading a backup is switched off by permissions.')}</span>}
           <span className="small text-secondary ms-3">{last?.at ? <>{t('آخر نسخة:', 'Last backup:')} <span className="ltr">{ltr(last.at)}</span></> : t('لسه محدش حمّل نسخة.', 'No backup yet.')}</span></div></section>
       <section className="panel"><header><h2>{t('٢. افحص ملف نسخة', '2. Check a backup file')}</h2></header>
         <form action={verifyBackup} className="d-flex flex-wrap gap-2 p-3 align-items-center">

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { logout, toggleLang } from '../lib/actions';
-import { message, today } from '../lib/app';
+import { message, successFor, today } from '../lib/app';
 
 export default async function Shell({ u, path, title, children, sp }: any) {
   const { me, t, name, lang } = u;
@@ -14,6 +14,7 @@ export default async function Shell({ u, path, title, children, sp }: any) {
     me.role !== 'finance' && ['/attendance', t('حضور المواقع', 'Site attendance')],
     ['/requests', t('الطلبات والموافقات', 'Requests & approvals')],
     me.role === 'hr' && ['/employees', t('العمال والتوزيع', 'Workers & sites')],
+    me.role !== 'supervisor' && ['/departments', t('الأقسام والهيكل', 'Departments')],
     me.role === 'hr' && ['/users', t('المستخدمون', 'Users')],
     me.role !== 'supervisor' && ['/payroll', t('كشوف المرتبات', 'Payroll')],
     me.role !== 'supervisor' && ['/projects', t('المشاريع والتكلفة', 'Projects & cost')],
@@ -50,7 +51,7 @@ export default async function Shell({ u, path, title, children, sp }: any) {
           <span className="demo">{t('نسخة تدريبية — كل البيانات وهمية والدفع محاكاة', 'Training demo — all data is made up; billing is simulated')} · <span dir="ltr">{today()}</span></span>
         </div>
         {sp?.error && <div className="alert alert-danger">{message(sp.error, lang)}</div>}
-        {sp?.done && <div className="alert alert-success">{sp.done === '0' ? t('مفيش حاجة اتغيرت.', 'Nothing changed.') : t(`اتحفظ. عدد السجلات: ${sp.done}`, `Saved. Records: ${sp.done}`)}</div>}
+        {sp?.done && <div className="alert alert-success">{sp.done === '0' ? t('مفيش حاجة اتغيرت.', 'Nothing changed.') : (successFor(sp.did, lang) || t(`اتحفظ. عدد السجلات: ${sp.done}`, `Saved. Records: ${sp.done}`))}</div>}
         {children}
       </main>
     </div>

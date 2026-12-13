@@ -8,7 +8,7 @@ const LABELS: Record<string, [string, string]> = {
   wages: ['الأجور', 'Wages'], payroll_runs: ['كشوف المرتبات', 'Payroll runs'], projects: ['المشاريع', 'Projects'], sites: ['المواقع', 'Sites'], employees: ['العمال', 'Workers'],
   housing_units: ['وحدات السكن', 'Housing units'], housing_stays: ['إقامات السكن', 'Housing stays'], vehicles: ['المركبات', 'Vehicles'], vehicle_logs: ['سجل المركبات', 'Vehicle logs'],
   cash_entries: ['العهدة النقدية', 'Petty cash'], purchase_orders: ['أوامر الشراء', 'Purchase orders'], letters: ['المراسلات', 'Letters'], contracts: ['العقود', 'Contracts'],
-  candidates: ['المرشحون', 'Candidates'], separations: ['إنهاء الخدمة', 'Leaving'], reviews: ['التقييمات', 'Reviews'], import_batches: ['استيراد إكسل', 'Excel import'], permission_denials: ['الصلاحيات', 'Permissions'], backup: ['النسخ الاحتياطي', 'Backup'],
+  candidates: ['المرشحون', 'Candidates'], separations: ['إنهاء الخدمة', 'Leaving'], reviews: ['التقييمات', 'Reviews'], import_batches: ['استيراد إكسل', 'Excel import'], permission_denials: ['الصلاحيات', 'Permissions'], payroll_adjustments: ['بدلات وخصومات', 'Allowances and penalties'], pay_settings: ['قواعد الرواتب', 'Pay rules'], approval_flows: ['حدود الاعتماد', 'Approval limits'], backup: ['النسخ الاحتياطي', 'Backup'], departments: ['الأقسام', 'Departments'],
 };
 const ACTIONS: Record<string, [string, string]> = { insert: ['إضافة', 'Add'], update: ['تعديل', 'Change'], delete: ['حذف', 'Delete'], apply: ['تطبيق', 'Apply'], export: ['تصدير', 'Export'], discard: ['إلغاء', 'Discard'] };
 const SKIP = new Set(['id', 'tenant_id', 'company_id', 'created_at', 'updated_at']);

@@ -12,11 +12,14 @@ export default async function Projects({ searchParams }) {
   const sp = await searchParams;
   const rows = await q(`select p.id, p.code, p.name_ar, p.name_en, p.state, p.budget::float budget,
       (select count(*) from sites s where s.project_id = p.id)::int sites,
-      coalesce(k.spent, 0)::float spent, coalesce(k.cur, 0)::float cur, coalesce(k.nowage, 0)::int nowage
+      (coalesce(k.spent, 0) + coalesce(o.other, 0))::float spent, (coalesce(k.cur, 0) + coalesce(o.other_cur, 0))::float cur, coalesce(k.nowage, 0)::int nowage, coalesce(o.committed, 0)::float committed
     from projects p
     left join lateral (select sum(c.base + c.overtime_pay) spent,
         sum(c.base + c.overtime_pay) filter (where c.mth = date_trunc('month', current_date)::date) cur,
         sum(c.no_wage_days) nowage from project_cost(p.id) c) k on true
+    left join lateral (select sum(x.amount) filter (where x.source in ('purchase','cash')) other,
+        sum(x.amount) filter (where x.source in ('purchase','cash') and x.mth = date_trunc('month', current_date)::date) other_cur,
+        sum(x.amount) filter (where x.source = 'committed') committed from project_other_cost(p.id) x) o on true
     order by (p.state = 'closed'), p.code`);
   const thisYm = today().slice(0, 7), lastYm = monthStart(thisYm, -1).slice(0, 7);
   const months = [] as any[];
@@ -31,14 +34,14 @@ export default async function Projects({ searchParams }) {
   const total = rows.reduce((s, r) => s + r.spent, 0);
   return (
     <Shell u={u} path="/projects" title={t('المشاريع وتكلفة العمالة', 'Projects & labor cost')} sp={sp}>
-      <p className="text-secondary small">{t('تكلفة المشروع = أيام الحضور المعتمدة في مواقعه × الأجر اليومي، والإضافي ساعة × (الأجر ÷ ٨) × ١.٥، جوه تواريخ المشروع. الإجازات المدفوعة مالهاش موقع فبتظهر لوحدها تحت.', 'Project cost = approved days worked on its sites × the daily wage, overtime = hours × (wage ÷ 8) × 1.5, inside the project dates. Paid leave has no site, so it is shown on its own below.')}</p>
-      {me.role === 'hr' && <details className="panel">
+      <p className="text-secondary small">{t('تكلفة المشروع = العمالة (أيام الحضور المعتمدة في مواقعه × الأجر اليومي، والإضافي ساعة × (الأجر ÷ ٨) × معامل الإضافي، جوه تواريخ المشروع) + المشتريات المستلمة + مصروفات العهدة المربوطة بيه. المشتريات المعتمدة ولسه ما اتسلمتش بتظهر كالتزام لوحدها ومش بتتحسب مصروف. الإجازات المدفوعة مالهاش موقع فبتظهر لوحدها تحت.', 'Project cost = labor (approved days worked on its sites × the daily wage, overtime = hours × (wage ÷ 8) × the overtime factor, inside the project dates) + received purchases + petty-cash expenses tied to it. Approved purchases not yet received are shown apart as committed and are not counted as spent. Paid leave has no site, so it is shown on its own below.')}</p>
+      {me.role === 'hr' && u.can('create_project') && <details className="panel">
         <summary className="p-3 fw-bold" style={{ cursor: 'pointer' }}>{t('+ مشروع جديد', '+ New project')}</summary>
         <form action={createProject} className="row g-2 p-3 border-top">
           <div className="col-md-2"><label className="form-label small" htmlFor="code">{t('الكود', 'Code')}</label><input id="code" className="form-control ltr" name="code" placeholder="P-104" required maxLength={12} /></div>
           <div className="col-md-5"><label className="form-label small" htmlFor="name_ar">{t('الاسم بالعربي', 'Name (Arabic)')}</label><input id="name_ar" className="form-control" name="name_ar" required maxLength={120} /></div>
           <div className="col-md-5"><label className="form-label small" htmlFor="name_en">{t('الاسم بالإنجليزي', 'Name (English)')}</label><input id="name_en" className="form-control ltr" name="name_en" required maxLength={120} /></div>
-          <div className="col-md-4"><label className="form-label small" htmlFor="budget">{t('ميزانية العمالة (ر.س)', 'Labor budget (SAR)')}</label><input id="budget" className="form-control ltr" type="number" name="budget" min="1" max="99999999" step="1" required /></div>
+          <div className="col-md-4"><label className="form-label small" htmlFor="budget">{t('ميزانية المشروع (ر.س)', 'Project budget (SAR)')}</label><input id="budget" className="form-control ltr" type="number" name="budget" min="1" max="99999999" step="1" required /></div>
           <div className="col-md-4"><label className="form-label small" htmlFor="starts">{t('يبدأ', 'Starts')}</label><input id="starts" className="form-control ltr" type="date" name="starts" required defaultValue={today()} /></div>
           <div className="col-md-4"><label className="form-label small" htmlFor="ends">{t('ينتهي (اختياري)', 'Ends (optional)')}</label><input id="ends" className="form-control ltr" type="date" name="ends" /></div>
           <div className="col-12"><button className="btn btn-primary">{t('احفظ المشروع', 'Save project')}</button> <span className="small text-secondary">{t('بعد الحفظ اربط به المواقع من صفحة المشروع.', 'After saving, link sites from the project page.')}</span></div>

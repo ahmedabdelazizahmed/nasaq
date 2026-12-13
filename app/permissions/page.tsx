@@ -2,10 +2,13 @@ import { setPermission } from '../../lib/actions';
 import { requireUser } from '../../lib/app';
 import Shell from '../shell';
 
-const AREAS: Record<string, [string, string]> = { payroll: ['المرتبات', 'Payroll'], projects: ['المشاريع', 'Projects'], workers: ['استيراد العمال', 'Worker import'], housing: ['السكن', 'Housing'], vehicles: ['المركبات', 'Vehicles'], cash: ['العهدة النقدية', 'Petty cash'], purchases: ['المشتريات', 'Purchases'], letters: ['المراسلات', 'Letters'], lifecycle: ['دورة حياة العامل', 'Worker life cycle'], backup: ['النسخ الاحتياطي', 'Backup'] };
+const AREAS: Record<string, [string, string]> = { payroll: ['المرتبات', 'Payroll'], projects: ['المشاريع', 'Projects'], workers: ['استيراد العمال', 'Worker import'], housing: ['السكن', 'Housing'], vehicles: ['المركبات', 'Vehicles'], cash: ['العهدة النقدية', 'Petty cash'], purchases: ['المشتريات', 'Purchases'], letters: ['المراسلات', 'Letters'], lifecycle: ['دورة حياة العامل', 'Worker life cycle'], backup: ['النسخ الاحتياطي', 'Backup'], departments: ['الأقسام', 'Departments'] };
 const ACTIONS: Record<string, [string, string]> = {
   backup_export: ['تحميل نسخة احتياطية', 'Download a backup'],
+  payroll_bank_file: ['ملف التحويل البنكي (محاكاة)', 'Simulated bank transfer file'],
+  add_department: ['إضافة قسم', 'Add a department'], set_department: ['تعديل قسم', 'Edit a department'], remove_department: ['حذف قسم', 'Remove a department'], set_employee_department: ['نقل عمال لقسم', 'Move workers to a department'],
   set_wage: ['تعديل الأجر اليومي', 'Change daily wage'], payroll_build: ['إنشاء كشف مرتبات', 'Build a payroll run'], payroll_discard: ['حذف كشف لم يُعتمد', 'Discard a draft run'],
+  add_adjustment: ['إضافة بدل أو خصم', 'Add an allowance or penalty'], remove_adjustment: ['حذف بدل أو خصم', 'Remove an allowance or penalty'], set_pay_rules: ['تعديل قواعد الرواتب وحدود الاعتماد', 'Change pay rules and approval limits'],
   payroll_approve: ['اعتماد الكشف', 'Approve a run'], payroll_pay: ['تسجيل الصرف', 'Mark as paid'], payroll_reopen: ['إعادة فتح كشف', 'Reopen a run'],
   create_project: ['إنشاء مشروع', 'Create a project'], update_project: ['تعديل مشروع', 'Edit a project'], set_project_state: ['تغيير حالة المشروع', 'Change project state'], link_site: ['ربط موقع بمشروع', 'Link a site to a project'],
   import_stage: ['رفع ملف إكسل للعمال', 'Upload a workers file'], import_apply: ['تطبيق الاستيراد', 'Apply an import'],

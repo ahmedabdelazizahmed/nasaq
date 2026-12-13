@@ -12,8 +12,8 @@ export default async function Alerts({ searchParams }) {
   const text = (a0: any): [string, string] => {
     const a = { ...a0, extra: a0.extra ? ltr(a0.extra) : a0.extra };       // dates, months and codes keep their own order inside Arabic text
     switch (a.code) {
-      case 'BUDGET_OVER': return [t(`مشروع ${a.extra} عدّى ميزانية العمالة (${a.n}٪ منها اتصرف).`, `Project ${a.extra} is over its labor budget (${a.n}% used).`), `/projects/${a.ref}`];
-      case 'BUDGET_NEAR': return [t(`مشروع ${a.extra} وصل ${a.n}٪ من ميزانية العمالة.`, `Project ${a.extra} has used ${a.n}% of its labor budget.`), `/projects/${a.ref}`];
+      case 'BUDGET_OVER': return [t(`مشروع ${a.extra} عدّى ميزانية المشروع (${a.n}٪ منها اتصرف).`, `Project ${a.extra} is over its budget (${a.n}% used).`), `/projects/${a.ref}`];
+      case 'BUDGET_NEAR': return [t(`مشروع ${a.extra} وصل ${a.n}٪ من ميزانية المشروع.`, `Project ${a.extra} has used ${a.n}% of its budget.`), `/projects/${a.ref}`];
       case 'NO_WAGE': return [t(`${a.n} عامل شغال من غير أجر يومي، ومش هيتجهز كشف مرتبات لحد ما تحدده.`, `${a.n} active workers have no daily wage; a payroll run cannot be built until it is set.`), '/payroll/wages'];
       case 'ATT_MISSING': return [t(`${a.n} عامل مسجل عليهم موقع ومفيش لهم حضور يوم ${a.extra}.`, `${a.n} assigned workers have no attendance for ${a.extra}.`), `/attendance?site=${a.ref}&date=${a.extra}`];
       case 'ATT_WAITING': return [t(`${a.n} حضور لسه مستني اعتماد (الأقدم ${a.extra}).`, `${a.n} attendance records are waiting for approval (oldest ${a.extra}).`), '/'];

@@ -51,6 +51,7 @@ export default async function Requests({ searchParams }) {
       <div className="small text-secondary">{t('اتقدم بواسطة', 'Entered by')} {lang === 'ar' ? r.by_ar : r.by_en} · <span className="ltr">{r.made}</span></div>
       {r.note && <div className="small">{t('ملاحظة:', 'Note:')} {r.note}</div>}
       {chain(r)}
+      <div><Link className="small" href={`/requests/${r.id}/form`}>{t('اطبع النموذج', 'Print the form')}</Link></div>
       {withActions && r.my_turn && <div className="acts">
         <form action={decideRequest}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="s" value={filter === 'all' ? '' : filter} /><input type="hidden" name="ok" value="1" />
           <button className="btn btn-sm btn-primary">{t('وافق', 'Approve')}</button></form>

@@ -23,7 +23,7 @@ export default async function Wages({ searchParams }) {
             <button className="btn btn-sm btn-outline-secondary">{t('ابحث', 'Search')}</button></form></header>
         <div className="table-wrap"><table className="table"><thead><tr><th>{t('العامل', 'Worker')}</th><th>{t('المهنة', 'Job')}</th><th>{t('الأجر اليومي (ر.س)', 'Daily wage (SAR)')}</th></tr></thead><tbody>
           {rows.map((r) => <tr key={r.id}><td>{name(r)} <span className="text-secondary small ltr">{r.code}</span></td><td>{name(r, 'job')}</td>
-            <td>{me.role === 'hr'
+            <td>{me.role === 'hr' && u.can('set_wage')
               ? <form action={setWage} className="d-flex gap-1"><input type="hidden" name="employee" value={r.id} /><input type="hidden" name="q" value={search} />
                   <input className="form-control form-control-sm ltr" style={{ width: 110 }} type="number" name="wage" min="1" max="2000" step="0.5" required defaultValue={r.wage ?? ''} aria-label={t('الأجر اليومي', 'Daily wage')} />
                   <button className="btn btn-sm btn-outline-secondary">{t('احفظ', 'Save')}</button></form>
